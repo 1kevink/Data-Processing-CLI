@@ -18,7 +18,7 @@ function resolvePath(inputPath) {
 
 async function cmdUp() {
   const parent = path.dirname(cwd);
-  if (parent === cwd) return; // already at root
+  if (parent === cwd) return;
   cwd = parent;
   printCwd();
 }
@@ -111,6 +111,79 @@ function csvToJsonTransform() {
   });
 }
 
+function escapeCsvValue(val) {
+  const str = String(val ?? '');
+  if (/[,\n"]/.test(str)) {
+    return '"' + str.replace(/"/g, '""') + '"';
+  }
+  return str;
+}
+
+function jsonToCsvTransform() {
+  let buffer = '';
+
+  return new Transform({
+    transform(chunk, encoding, callback) {
+      buffer += chunk.toString();
+      callback();
+    },
+    flush(callback) {
+      try {
+        const data = JSON.parse(buffer);
+        if (!Array.isArray(data) || data.length === 0 || typeof data[0] !== 'object' || data[0] === null) {
+          callback(new Error('Invalid JSON'));
+          return;
+        }
+        const headers = Object.keys(data[0]);
+        const headerLine = headers.map(escapeCsvValue).join(',');
+        const rows = data.map((obj) =>
+          headers.map((h) => escapeCsvValue(obj[h])).join(',')
+        );
+        this.push([headerLine, ...rows].join('\n'));
+      } catch {
+        callback(new Error('Invalid JSON'));
+        return;
+      }
+      callback();
+    },
+  });
+}
+
+async function cmdJsonToCsv(args) {
+  const parsed = parseArgs(args);
+  const inputPath = parsed.input ? resolvePath(parsed.input) : null;
+  const outputPath = parsed.output ? resolvePath(parsed.output) : null;
+
+  if (!inputPath || !outputPath) {
+    console.log('Invalid input');
+    return;
+  }
+
+  try {
+    await fs.promises.access(inputPath);
+  } catch {
+    console.log('Operation failed');
+    return;
+  }
+
+  return new Promise((resolve) => {
+    const readStream = fs.createReadStream(inputPath);
+    const transform = jsonToCsvTransform();
+    const writeStream = fs.createWriteStream(outputPath);
+
+    const pipeline = readStream.pipe(transform).pipe(writeStream);
+
+    pipeline.on('finish', () => {
+      printCwd();
+      resolve();
+    });
+    pipeline.on('error', () => {
+      console.log('Operation failed');
+      resolve();
+    });
+  });
+}
+
 async function cmdCsvToJson(args) {
   const parsed = parseArgs(args);
   const inputPath = parsed.input ? resolvePath(parsed.input) : null;
@@ -171,6 +244,9 @@ async function processCommand(line) {
       break;
     case 'csv-to-json':
       await cmdCsvToJson(args);
+      break;
+    case 'json-to-csv':
+      await cmdJsonToCsv(args);
       break;
     default:
       console.log('Invalid input');
