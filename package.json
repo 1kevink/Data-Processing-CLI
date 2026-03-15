@@ -1,0 +1,13 @@
+{
+  "name": "data-processing-cli",
+  "version": "1.0.0",
+  "description": "Interactive command-line data processing toolkit",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "node src/main.js",
+    "generate-logs": "node scripts/generate-logs.js"
+  },
+  "engines": {
+    "node": ">=24.10.0"
+  }
+}
