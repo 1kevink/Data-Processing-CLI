@@ -1,0 +1,194 @@
+const readline = require('readline');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const { Transform } = require('stream');
+
+let cwd = os.homedir();
+
+const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+
+function printCwd() {
+  console.log(`You are currently in ${cwd}`);
+}
+
+function resolvePath(inputPath) {
+  return path.isAbsolute(inputPath) ? inputPath : path.resolve(cwd, inputPath);
+}
+
+async function cmdUp() {
+  const parent = path.dirname(cwd);
+  if (parent === cwd) return; // already at root
+  cwd = parent;
+  printCwd();
+}
+
+async function cmdCd(args) {
+  const dir = args.trim();
+  if (!dir) {
+    console.log('Invalid input');
+    return;
+  }
+  const targetPath = resolvePath(dir);
+  try {
+    const stat = await fs.promises.stat(targetPath);
+    if (!stat.isDirectory()) {
+      console.log('Operation failed');
+      return;
+    }
+    cwd = targetPath;
+    printCwd();
+  } catch {
+    console.log('Operation failed');
+  }
+}
+
+async function cmdLs() {
+  try {
+    const entries = await fs.promises.readdir(cwd, { withFileTypes: true });
+    const folders = entries.filter((e) => e.isDirectory()).sort((a, b) => a.name.localeCompare(b.name));
+    const files = entries.filter((e) => e.isFile()).sort((a, b) => a.name.localeCompare(b.name));
+    for (const e of folders) console.log(`${e.name}    [folder]`);
+    for (const e of files) console.log(`${e.name}    [file]`);
+    printCwd();
+  } catch {
+    console.log('Operation failed');
+  }
+}
+
+function parseArgs(argsStr) {
+  const result = {};
+  const regex = /--(\w+)\s+(\S+)/g;
+  let m;
+  while ((m = regex.exec(argsStr)) !== null) {
+    result[m[1]] = m[2];
+  }
+  return result;
+}
+
+function csvToJsonTransform() {
+  let headers = null;
+  const rows = [];
+  let buffer = '';
+
+  return new Transform({
+    transform(chunk, encoding, callback) {
+      buffer += chunk.toString();
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        if (line.trim() === '') continue;
+        const values = line.split(',').map((s) => s.trim());
+        if (headers === null) {
+          headers = values;
+        } else {
+          const obj = {};
+          headers.forEach((h, i) => {
+            obj[h] = values[i] ?? '';
+          });
+          rows.push(obj);
+        }
+      }
+      callback();
+    },
+    flush(callback) {
+      if (buffer.trim()) {
+        const values = buffer.split(',').map((s) => s.trim());
+        if (headers === null) {
+          headers = values;
+        } else {
+          const obj = {};
+          headers.forEach((h, i) => {
+            obj[h] = values[i] ?? '';
+          });
+          rows.push(obj);
+        }
+      }
+      this.push(JSON.stringify(rows, null, 2));
+      callback();
+    },
+  });
+}
+
+async function cmdCsvToJson(args) {
+  const parsed = parseArgs(args);
+  const inputPath = parsed.input ? resolvePath(parsed.input) : null;
+  const outputPath = parsed.output ? resolvePath(parsed.output) : null;
+
+  if (!inputPath || !outputPath) {
+    console.log('Invalid input');
+    return;
+  }
+
+  try {
+    await fs.promises.access(inputPath);
+  } catch {
+    console.log('Operation failed');
+    return;
+  }
+
+  return new Promise((resolve) => {
+    const readStream = fs.createReadStream(inputPath);
+    const transform = csvToJsonTransform();
+    const writeStream = fs.createWriteStream(outputPath);
+
+    const pipeline = readStream.pipe(transform).pipe(writeStream);
+
+    pipeline.on('finish', () => {
+      printCwd();
+      resolve();
+    });
+    pipeline.on('error', () => {
+      console.log('Operation failed');
+      resolve();
+    });
+  });
+}
+
+async function processCommand(line) {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+
+  const firstSpace = trimmed.indexOf(' ');
+  const command = firstSpace === -1 ? trimmed : trimmed.slice(0, firstSpace);
+  const args = firstSpace === -1 ? '' : trimmed.slice(firstSpace + 1);
+
+  switch (command) {
+    case '.exit':
+      console.log('Thank you for using Data Processing CLI!');
+      rl.close();
+      process.exit(0);
+      break;
+    case 'up':
+      await cmdUp();
+      break;
+    case 'cd':
+      await cmdCd(args);
+      break;
+    case 'ls':
+      await cmdLs();
+      break;
+    case 'csv-to-json':
+      await cmdCsvToJson(args);
+      break;
+    default:
+      console.log('Invalid input');
+  }
+}
+
+function prompt() {
+  rl.question('> ', async (line) => {
+    await processCommand(line);
+    if (line?.trim() !== '.exit') prompt();
+  });
+}
+
+process.on('SIGINT', () => {
+  console.log('\nThank you for using Data Processing CLI!');
+  process.exit(0);
+});
+
+console.log('Welcome to Data Processing CLI!');
+printCwd();
+prompt();
